@@ -11,6 +11,7 @@ Documentação compartilhada do projeto acadêmico FileMind.
 - [Escopo e regras de negócio do MVP](regras-de-negocio/ESCOPO-MVP.md)
 - [Arquitetura do RAG do MVP](rag/ARQUITETURA-RAG-MVP.md)
 - [Guia da apresentação do MVP (PA III, 26/11/2026)](apresentacao/GUIA-APRESENTACAO-MVP.md)
+- [Implantação na AWS e monitoramento](apresentacao/ARQUITETURA-NUVEM.md)
 - [Ambiente local: como rodar o MVP inteiro numa máquina](ambiente-local/README.md)
 
 ## Repositórios do projeto

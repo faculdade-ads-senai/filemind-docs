@@ -86,9 +86,10 @@ Cada serviço foi derrubado com a stack no ar, um de cada vez.
 | Ollama | O arquivo enviado vai para "Erro" e o chat mostra "Erro interno do RAG". O `/saude` do RAG continua "ok", porque não consulta o Ollama. | Religar o Ollama. O arquivo com erro só volta com `POST /indexar/{id}` no RAG (reindexou em 8 s), porque a tela ainda não tem botão. |
 | Backend | Login, lista e envio mostram "Não foi possível concluir a operação (HTTP 500)". A lista tem o botão "Atualizar arquivos". O chat continua respondendo, porque o RAG lê o banco direto. | Religar o backend, em cerca de 25 s. |
 
+A [implantação na AWS e o monitoramento](ARQUITETURA-NUVEM.md) têm um resumo próprio.
+
 ## Limitações e trabalhos futuros
 
 - **Autenticação por token**: hoje o front envia o `idUsuario`. O próximo passo é o login emitir um token (JWT) e o backend derivar o usuário dele.
-- **Nuvem** (entrega de Computação em Nuvem): S3 no lugar da pasta, RAG em AWS Lambda, PostgreSQL gerenciado e monitoramento com Prometheus e Grafana.
 - **Desempenho**: na CPU cada resposta levou de 16 a 29 s no teste de 26/11. O "não encontrei" sai em cerca de 5 s, porque não chama o modelo. Com GPU ou provedor gerenciado, cai para poucos segundos.
 - **Funcionalidades**: outros formatos (PDF, DOCX), pastas, reindexação pela tela (o RAG já tem `POST /indexar/{id}`) e renderização completa de Markdown (tabelas e código).
