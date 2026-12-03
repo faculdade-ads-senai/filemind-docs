@@ -1,0 +1,369 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: FileMind para a apresentacao de Computacao em Nuvem
+Parameters:
+  ArtefatosBucket:
+    Type: String
+    Description: Bucket privado que contem os artefatos da implantacao.
+  RagZip:
+    Type: String
+    Description: Chave do pacote Linux x86_64 do RAG no bucket de artefatos.
+  OpenRouterParameterName:
+    Type: String
+    Default: /filemind/demo/openrouter-api-key
+    Description: Nome do SecureString do Parameter Store.
+  TipoEc2:
+    Type: String
+    Default: m7i-flex.large
+  ClasseRds:
+    Type: String
+    Default: db.t4g.micro
+  VersaoPostgres:
+    Type: String
+    Description: Versao do PostgreSQL 16 disponivel na regiao.
+  ImagemEc2:
+    Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  ChaveSsh:
+    Type: String
+    Default: ''
+  OrigemSsh:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[0-9]{1,3}(\.[0-9]{1,3}){3}/32$'
+    Description: IPv4 do computador da apresentacao no formato x.x.x.x/32.
+Conditions:
+  AcessoSsh: !And
+    - !Not [!Equals [!Ref ChaveSsh, '']]
+    - !Not [!Equals [!Ref OrigemSsh, '']]
+Resources:
+  Rede:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.78.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Name, Value: !Ref 'AWS::StackName'}
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  AcessoInternet:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref Internet
+      VpcId: !Ref Rede
+  SubRedePublica:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Rede
+      CidrBlock: 10.78.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+  SubRedePrivadaA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Rede
+      CidrBlock: 10.78.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+  SubRedePrivadaB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Rede
+      CidrBlock: 10.78.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+  RotasPublicas:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Rede
+  RotaInternet:
+    Type: AWS::EC2::Route
+    DependsOn: AcessoInternet
+    Properties:
+      RouteTableId: !Ref RotasPublicas
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Internet
+  AssociacaoPublica:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref RotasPublicas
+      SubnetId: !Ref SubRedePublica
+  RotasPrivadas:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Rede
+  AssociacaoPrivadaA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref RotasPrivadas
+      SubnetId: !Ref SubRedePrivadaA
+  AssociacaoPrivadaB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref RotasPrivadas
+      SubnetId: !Ref SubRedePrivadaB
+  EndpointS3:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Rede
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref RotasPrivadas]
+  GrupoRag:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Rede
+      GroupDescription: Lambdas de indexacao e consulta
+  GrupoEc2:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Rede
+      GroupDescription: Servidor privado da apresentacao
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8082
+          ToPort: 8082
+          SourceSecurityGroupId: !Ref GrupoRag
+  EntradaSsh:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: AcessoSsh
+    Properties:
+      GroupId: !Ref GrupoEc2
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref OrigemSsh
+  GrupoBanco:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Rede
+      GroupDescription: PostgreSQL acessivel pelo servidor e pelo RAG
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref GrupoRag
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref GrupoEc2
+  Documentos:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+  CredencialBanco:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"filemind"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+  SubRedesBanco:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Sub-redes privadas do FileMind
+      SubnetIds: [!Ref SubRedePrivadaA, !Ref SubRedePrivadaB]
+  Banco:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    Properties:
+      AllocatedStorage: '20'
+      BackupRetentionPeriod: 0
+      DBInstanceClass: !Ref ClasseRds
+      DBName: filemind
+      DBSubnetGroupName: !Ref SubRedesBanco
+      Engine: postgres
+      EngineVersion: !Ref VersaoPostgres
+      MasterUsername: filemind
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${CredencialBanco}:SecretString:password}}'
+      MultiAZ: false
+      PubliclyAccessible: false
+      StorageEncrypted: true
+      StorageType: gp3
+      VPCSecurityGroups: [!Ref GrupoBanco]
+  PerfilEc2:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref PapelEc2]
+  PapelEc2:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: filemind
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtefatosBucket}/*'
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']
+                Resource: !Sub '${Documentos.Arn}/*'
+              - Effect: Allow
+                Action: 'secretsmanager:GetSecretValue'
+                Resource: !Ref CredencialBanco
+              - Effect: Allow
+                Action: 'ssm:GetParameter'
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OpenRouterParameterName}'
+              - Effect: Deny
+                Action: ['ssm:GetParameter', 'ssm:GetParameters']
+                NotResource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OpenRouterParameterName}'
+              - Effect: Deny
+                Action: ['ssm:GetParametersByPath', 'ssm:GetParameterHistory']
+                Resource: '*'
+              - Effect: Allow
+                Action: 'lambda:InvokeFunction'
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-perguntar'
+  ConfigEc2:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImagemEc2
+        InstanceType: !Ref TipoEc2
+        IamInstanceProfile:
+          Arn: !GetAtt PerfilEc2.Arn
+        MetadataOptions:
+          HttpTokens: required
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            Groups: [!Ref GrupoEc2]
+            SubnetId: !Ref SubRedePublica
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              DeleteOnTermination: true
+              Encrypted: true
+              VolumeSize: 24
+              VolumeType: gp3
+        KeyName: !If [AcessoSsh, !Ref ChaveSsh, !Ref 'AWS::NoValue']
+  Servidor:
+    Type: AWS::EC2::Instance
+    DependsOn: [RotaInternet, AssociacaoPublica]
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ConfigEc2
+        Version: !GetAtt ConfigEc2.LatestVersionNumber
+      Tags:
+        - {Key: Name, Value: !Ref 'AWS::StackName'}
+  PapelRag:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: ler-documentos
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub '${Documentos.Arn}/*'
+  LogIndexar:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-indexar'
+      RetentionInDays: 7
+  LogPerguntar:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-perguntar'
+      RetentionInDays: 7
+  Indexar:
+    Type: AWS::Lambda::Function
+    DependsOn: [EndpointS3, LogIndexar]
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-indexar'
+      Handler: lambda_function.indexar_handler
+      Runtime: python3.12
+      Role: !GetAtt PapelRag.Arn
+      Code:
+        S3Bucket: !Ref ArtefatosBucket
+        S3Key: !Ref RagZip
+      MemorySize: 256
+      Timeout: 120
+      VpcConfig:
+        SecurityGroupIds: [!Ref GrupoRag]
+        SubnetIds: [!Ref SubRedePrivadaA, !Ref SubRedePrivadaB]
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub 'postgresql://filemind:{{resolve:secretsmanager:${CredencialBanco}:SecretString:password}}@${Banco.Endpoint.Address}/filemind?sslmode=require'
+          FILEMIND_AI_PROVIDER: openrouter
+          OPENROUTER_PROXY_URL: !Sub 'http://${Servidor.PrivateIp}:8082'
+          OPENROUTER_EMBEDDING_VERSION: '20251117@deepinfra/fp32'
+          EMBEDDING_MODEL: baai/bge-m3
+          CHAT_MODEL: openai/gpt-4.1-mini
+          FILEMIND_ARMAZENAMENTO: s3
+          AWS_S3_BUCKET: !Ref Documentos
+  Perguntar:
+    Type: AWS::Lambda::Function
+    DependsOn: LogPerguntar
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-perguntar'
+      Handler: lambda_function.perguntar_handler
+      Runtime: python3.12
+      Role: !GetAtt PapelRag.Arn
+      Code:
+        S3Bucket: !Ref ArtefatosBucket
+        S3Key: !Ref RagZip
+      MemorySize: 256
+      Timeout: 120
+      VpcConfig:
+        SecurityGroupIds: [!Ref GrupoRag]
+        SubnetIds: [!Ref SubRedePrivadaA, !Ref SubRedePrivadaB]
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub 'postgresql://filemind:{{resolve:secretsmanager:${CredencialBanco}:SecretString:password}}@${Banco.Endpoint.Address}/filemind?sslmode=require'
+          FILEMIND_AI_PROVIDER: openrouter
+          OPENROUTER_PROXY_URL: !Sub 'http://${Servidor.PrivateIp}:8082'
+          OPENROUTER_EMBEDDING_VERSION: '20251117@deepinfra/fp32'
+          EMBEDDING_MODEL: baai/bge-m3
+          CHAT_MODEL: openai/gpt-4.1-mini
+          FILEMIND_ARMAZENAMENTO: s3
+          AWS_S3_BUCKET: !Ref Documentos
+  IndexarViaS3:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: 'lambda:InvokeFunction'
+      FunctionName: !Ref Indexar
+      Principal: s3.amazonaws.com
+      SourceArn: !GetAtt Documentos.Arn
+      SourceAccount: !Ref 'AWS::AccountId'
+Outputs:
+  DocumentosBucket:
+    Value: !Ref Documentos
+  BancoEndpoint:
+    Value: !GetAtt Banco.Endpoint.Address
+  BancoSecret:
+    Value: !Ref CredencialBanco
+  ServidorId:
+    Value: !Ref Servidor
+  ServidorIp:
+    Value: !GetAtt Servidor.PublicIp
+  ServidorIpPrivado:
+    Value: !GetAtt Servidor.PrivateIp
+  OpenRouterParameterName:
+    Value: !Ref OpenRouterParameterName
+  IndexarArn:
+    Value: !GetAtt Indexar.Arn
+  PerguntarNome:
+    Value: !Ref Perguntar

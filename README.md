@@ -12,6 +12,7 @@ Documentação compartilhada do projeto acadêmico FileMind.
 - [Arquitetura do RAG do MVP](rag/ARQUITETURA-RAG-MVP.md)
 - [Guia da apresentação do MVP (PA III, 26/11/2026)](apresentacao/GUIA-APRESENTACAO-MVP.md)
 - [Implantação na AWS e monitoramento](apresentacao/ARQUITETURA-NUVEM.md)
+- [Como recriar o FileMind na AWS (scripts e passo a passo)](infra-aws/README.md)
 - [Ambiente local: como rodar o MVP inteiro numa máquina](ambiente-local/README.md)
 
 ## Repositórios do projeto
