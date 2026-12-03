@@ -33,16 +33,25 @@ A ponte privada na EC2 envia as chamadas de IA à OpenRouter. Ela restringe a in
 
 ## Prometheus e Grafana
 
-Os três componentes de monitoramento ficam na EC2, a máquina virtual que hospeda a aplicação.
+O monitoramento roda numa **EC2 separada** (`filemind-monitor`). Se a máquina da aplicação cair, o painel continua no ar e mostra o servidor como "FORA DO AR". Um monitor dentro da própria máquina monitorada cairia junto com ela.
 
-| Componente | O que faz |
-| --- | --- |
-| **Node Exporter** | Disponibiliza os números da máquina, como uso de CPU e memória. |
-| **Prometheus** | Busca essas medições a cada 15 segundos e guarda o histórico. |
-| **Grafana** | Consulta o Prometheus e desenha os gráficos no painel **FileMind — EC2**. |
+| Componente | Onde fica | O que faz |
+| --- | --- | --- |
+| **Node Exporter** | EC2 da aplicação | Disponibiliza os números da máquina: CPU, memória, disco, rede e carga. A porta só aceita conexões do grupo de segurança do monitor. |
+| **Prometheus** | EC2 do monitor | Busca essas medições pela rede privada da VPC a cada 15 segundos e guarda o histórico. |
+| **CloudWatch** | Serviço da AWS | Guarda as métricas das Lambdas (chamadas, tempo e erros) e do RDS (CPU, conexões e memória livre). |
+| **Grafana** | EC2 do monitor | Junta o Prometheus e o CloudWatch no painel **FileMind - Monitoramento**. Usa um papel IAM que só lê métricas. |
 
-Se a banca perguntar **o que significa UP**, o Prometheus conseguiu buscar métricas do alvo. Para verificar se a aplicação processa os documentos, usamos o fluxo de upload e as consultas com fonte. [Visão geral do Prometheus](https://prometheus.io/docs/introduction/overview/) · [Painéis do Grafana](https://grafana.com/docs/grafana/latest/fundamentals/dashboards-overview/)
+As Lambdas e o RDS aparecem com 1 a 3 minutos de atraso, que é o intervalo do CloudWatch. A EC2 aparece em até 30 segundos.
+
+Se a banca perguntar **o que significa UP**: o Prometheus conseguiu buscar métricas do alvo. [Visão geral do Prometheus](https://prometheus.io/docs/introduction/overview/) · [Painéis do Grafana](https://grafana.com/docs/grafana/latest/fundamentals/dashboards-overview/)
 
 ## O que foi validado
 
-No teste na AWS, o upload retornou HTTP 201, o Markdown foi indexado e duas perguntas retornaram HTTP 200 com respostas corretas e a indicação do arquivo. Na checagem do monitoramento, o alvo do Prometheus estava **UP** e os dois gráficos do Grafana tinham amostras. O [guia do MVP local](GUIA-APRESENTACAO-MVP.md) descreve a demo com Ollama.
+Em 03/12/2026 o ambiente foi testado pela tela, num navegador normal:
+- o upload pelo botão **Enviar Markdown** funcionou;
+- as perguntas responderam certo, com a fonte;
+- a pergunta fora do conteúdo devolveu "não encontrei";
+- o Grafana do monitor mostrou a EC2, as Lambdas e o RDS reagindo.
+
+Para recriar tudo, veja [infra-aws/README.md](../infra-aws/README.md). O [guia do MVP local](GUIA-APRESENTACAO-MVP.md) descreve a demo com Ollama.
